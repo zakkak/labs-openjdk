@@ -35,7 +35,16 @@ class AMD64HotSpotVMConfig extends HotSpotVMConfigAccess {
     }
 
     final boolean useCompressedOops = getFlag("UseCompressedOops", Boolean.class);
-    final long vmVersionFeatures = getFieldAddress("VM_Version::_features", "VM_Version::VM_Features");
-    final long vmFeaturesFeaturesOffset = getFieldOffset("VM_Version::VM_Features::_features_bitmap[0]", Long.class, "uint64_t");
-    final long vmFeaturesFeaturesSize = getFieldValue("VM_Version::VM_Features::_features_bitmap_size", Long.class, "int");
+    final boolean vmFeaturesAreBitmap = getFieldAddress("VM_Version::_features", "VM_Version::VM_Features", 0L) != 0L;
+    final long vmVersionFeatures = getVMVersionFeaturesAddress();
+    final long vmFeaturesFeaturesOffset = getFieldOffset("VM_Version::VM_Features::_features_bitmap[0]", Long.class, "uint64_t", 0L);
+    final long vmFeaturesFeaturesSize = getFieldValue("VM_Version::VM_Features::_features_bitmap_size", Long.class, "int", 1L);
+
+    private long getVMVersionFeaturesAddress() {
+        long result = getFieldAddress("VM_Version::_features", "VM_Version::VM_Features", 0L);
+        if (result != 0L) {
+            return result;
+        }
+        return getFieldAddress("Abstract_VM_Version::_features", (String) null, null);
+    }
 }

@@ -749,25 +749,25 @@ final class HotSpotResolvedJavaMethodImpl extends HotSpotMethod implements HotSp
         if (!hasAnnotations(config().constMethodHasMethodAnnotations)) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('m', this, this.getMethodPointer(), 0, CompilerToVM.DECLARED_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('m', this, this.getMethodPointer(), 0, CompilerToVM.DECLARED_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, constantPool, getDeclaringClass());
     }
 
     @Override
     public AnnotationsInfo getTypeAnnotationInfo() {
-        if (!hasAnnotations(config().constMethodHasTypeAnnotations)) {
+        if (!hasAnnotations(config().constMethodHasTypeAnnotations) && config().constMethodHasTypeAnnotations != 0) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('m', this, this.getMethodPointer(), 0, CompilerToVM.TYPE_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('m', this, this.getMethodPointer(), 0, CompilerToVM.TYPE_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, constantPool, getDeclaringClass());
     }
 
     @Override
     public AnnotationsInfo getAnnotationDefaultInfo() {
-        if (!hasAnnotations(config().constMethodHasDefaultAnnotations)) {
+        if (!hasAnnotations(config().constMethodHasDefaultAnnotations) && config().constMethodHasDefaultAnnotations != 0) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('m', this, this.getMethodPointer(), 0, CompilerToVM.ANNOTATION_MEMBER_VALUE);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('m', this, this.getMethodPointer(), 0, CompilerToVM.ANNOTATION_MEMBER_VALUE);
         return AnnotationsInfo.make(bytes, constantPool, getDeclaringClass());
     }
 
@@ -776,7 +776,7 @@ final class HotSpotResolvedJavaMethodImpl extends HotSpotMethod implements HotSp
         if (!hasAnnotations(config().constMethodHasParameterAnnotations)) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('m', this, this.getMethodPointer(), 0, CompilerToVM.PARAMETER_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('m', this, this.getMethodPointer(), 0, CompilerToVM.PARAMETER_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, constantPool, getDeclaringClass());
     }
 }

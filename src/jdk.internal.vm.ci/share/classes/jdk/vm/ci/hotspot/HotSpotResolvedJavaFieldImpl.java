@@ -187,6 +187,9 @@ class HotSpotResolvedJavaFieldImpl extends AbstractAnnotated implements HotSpotR
     private boolean hasAnnotations(boolean typeAnnotations) {
         if (!isInternal()) {
             HotSpotVMConfig config = config();
+            if (typeAnnotations && config.annotationsFieldTypeAnnotationsOffset == 0) {
+                return false;
+            }
             final long metaspaceAnnotations = UNSAFE.getAddress(holder.getKlassPointer() + config.instanceKlassAnnotationsOffset);
             if (metaspaceAnnotations != 0) {
                 int annotationsOffset = typeAnnotations ? config.annotationsFieldTypeAnnotationsOffset : config.annotationsFieldAnnotationsOffset;
@@ -211,16 +214,16 @@ class HotSpotResolvedJavaFieldImpl extends AbstractAnnotated implements HotSpotR
         if (!hasAnnotations(false)) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('f', holder, holder.getKlassPointer(), index, CompilerToVM.DECLARED_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('f', holder, holder.getKlassPointer(), index, CompilerToVM.DECLARED_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getDeclaringClass().getConstantPool(), getDeclaringClass());
     }
 
     @Override
     public AnnotationsInfo getTypeAnnotationInfo() {
-        if (!hasAnnotations(true)) {
+        if (!hasAnnotations(true) && config().annotationsFieldTypeAnnotationsOffset != 0) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('f', holder, holder.getKlassPointer(), index, CompilerToVM.TYPE_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('f', holder, holder.getKlassPointer(), index, CompilerToVM.TYPE_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getDeclaringClass().getConstantPool(), getDeclaringClass());
     }
 }

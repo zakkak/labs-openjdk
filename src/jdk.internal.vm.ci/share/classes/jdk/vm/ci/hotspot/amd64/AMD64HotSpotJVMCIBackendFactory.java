@@ -26,6 +26,7 @@ import static jdk.vm.ci.common.InitTimer.timer;
 
 import java.util.EnumSet;
 import java.util.Map;
+import jdk.internal.misc.Unsafe;
 import jdk.internal.util.OperatingSystem;
 import jdk.vm.ci.amd64.AMD64;
 import jdk.vm.ci.amd64.AMD64.CPUFeature;
@@ -49,12 +50,20 @@ public class AMD64HotSpotJVMCIBackendFactory implements HotSpotJVMCIBackendFacto
         // Configure the feature set using the HotSpot flag settings.
         Map<String, Long> constants = config.getStore().getConstants();
         Map<String, String> renaming = Map.of("3DNOW_PREFETCH", "AMD_3DNOW_PREFETCH");
-        long featuresBitMapAddress = config.vmVersionFeatures + config.vmFeaturesFeaturesOffset;
-        EnumSet<CPUFeature> features = HotSpotJVMCIBackendFactory.convertFeatures(CPUFeature.class,
-                                                                                  constants,
-                                                                                  featuresBitMapAddress,
-                                                                                  config.vmFeaturesFeaturesSize,
-                                                                                  renaming);
+        EnumSet<CPUFeature> features;
+        if (config.vmFeaturesAreBitmap) {
+            long featuresBitMapAddress = config.vmVersionFeatures + config.vmFeaturesFeaturesOffset;
+            features = HotSpotJVMCIBackendFactory.convertFeatures(CPUFeature.class,
+                                                                  constants,
+                                                                  featuresBitMapAddress,
+                                                                  config.vmFeaturesFeaturesSize,
+                                                                  renaming);
+        } else {
+            features = HotSpotJVMCIBackendFactory.convertFeatures(CPUFeature.class,
+                                                                  constants,
+                                                                  Unsafe.getUnsafe().getLong(config.vmVersionFeatures),
+                                                                  renaming);
+        }
         assert features.contains(AMD64.CPUFeature.SSE) : "minimum config for x64";
         assert features.contains(AMD64.CPUFeature.SSE2) : "minimum config for x64";
         return features;

@@ -40,8 +40,13 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaRecordComponent;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.RecordComponent;
+import java.util.ArrayList;
+import java.util.List;
 
 import static jdk.vm.ci.common.InitTimer.timer;
 import static jdk.vm.ci.hotspot.HotSpotJVMCIRuntime.runtime;
@@ -658,6 +663,14 @@ final class CompilerToVM {
 
     native String getInvalidationReasonDescription(int invalidationReason);
 
+    String getInvalidationReasonDescriptionCompat(int invalidationReason) {
+        try {
+            return getInvalidationReasonDescription(invalidationReason);
+        } catch (UnsatisfiedLinkError e) {
+            return "unknown invalidation reason " + invalidationReason;
+        }
+    }
+
     /**
      * Gets flags specifying optional parts of code info. Only if a flag is set, will the
      * corresponding code info being included in the {@linkplain HotSpotCompiledCodeStream
@@ -847,6 +860,16 @@ final class CompilerToVM {
      * {@code deoptimize == true} any current activations of the {@code nmethod} are deoptimized.
      */
     native void invalidateHotSpotNmethod(HotSpotNmethod nmethodMirror, boolean deoptimize, int invalidationReason);
+
+    private native void invalidateHotSpotNmethod(HotSpotNmethod nmethodMirror, boolean deoptimize);
+
+    void invalidateHotSpotNmethodCompat(HotSpotNmethod nmethodMirror, boolean deoptimize, int invalidationReason) {
+        try {
+            invalidateHotSpotNmethod(nmethodMirror, deoptimize, invalidationReason);
+        } catch (UnsatisfiedLinkError e) {
+            invalidateHotSpotNmethod(nmethodMirror, deoptimize);
+        }
+    }
 
     /**
      * Collects the current values of all JVMCI benchmark counters, summed up over all threads.
@@ -1147,6 +1170,38 @@ final class CompilerToVM {
      */
     native int makeIdentityHashCode(HotSpotObjectConstantImpl object, int requestedValue);
 
+    int makeIdentityHashCodeCompat(HotSpotObjectConstantImpl object, int requestedValue) {
+        try {
+            return makeIdentityHashCode(object, requestedValue);
+        } catch (UnsatisfiedLinkError e) {
+            if (object instanceof DirectHotSpotObjectConstantImpl direct) {
+                return makeIdentityHashCodeDirect(direct.object, requestedValue);
+            }
+            return getIdentityHashCode(object);
+        }
+    }
+
+    private static int makeIdentityHashCodeDirect(Object object, int requestedValue) {
+        HotSpotVMConfig config = HotSpotVMConfig.config();
+        long hashMask = config.markWordHashMaskInPlace;
+        long lockMask = config.markWordLockMaskInPlace;
+        long unlockedValue = config.markWordUnlockedValue;
+        do {
+            long markWord = UnsafeAccess.UNSAFE.getLong(object, 0L);
+            if ((markWord & lockMask) != unlockedValue) {
+                return System.identityHashCode(object);
+            }
+            int currentHashCode = (int) ((markWord & hashMask) >>> config.markWordHashShift);
+            if (currentHashCode != config.markWordNoHash) {
+                return currentHashCode;
+            }
+            long newMarkWord = (markWord & ~hashMask) | ((((long) requestedValue) << config.markWordHashShift) & hashMask);
+            if (UnsafeAccess.UNSAFE.compareAndSetLong(object, 0L, markWord, newMarkWord)) {
+                return requestedValue;
+            }
+        } while (true);
+    }
+
     /**
      * Converts a constant object representing a boxed primitive into a boxed primitive.
      */
@@ -1180,7 +1235,21 @@ final class CompilerToVM {
      * Gets the {@link ResolvedJavaRecordComponent}s for {@code klass}.
      */
     ResolvedJavaRecordComponent[] getRecordComponents(HotSpotResolvedObjectTypeImpl klass) {
-        return getRecordComponents(klass, klass.getKlassPointer());
+        try {
+            return getRecordComponents(klass, klass.getKlassPointer());
+        } catch (UnsatisfiedLinkError e) {
+            Class<?> javaClass = asJavaClass(klass);
+            RecordComponent[] components = javaClass.getRecordComponents();
+            if (components == null) {
+                return null;
+            }
+            ResolvedJavaRecordComponent[] result = new ResolvedJavaRecordComponent[components.length];
+            for (int i = 0; i < components.length; i++) {
+                RecordComponent component = components[i];
+                result[i] = new HotSpotResolvedJavaRecordComponent(klass, i, component.getName(), runtime().fromClass(component.getType()));
+            }
+            return result;
+        }
     }
 
     native ResolvedJavaRecordComponent[] getRecordComponents(HotSpotResolvedObjectTypeImpl klass, long klassPointer);
@@ -1189,7 +1258,23 @@ final class CompilerToVM {
      * Gets the {@link ResolvedJavaMethod}s for all methods of {@code klass}.
      */
     ResolvedJavaMethod[] getAllMethods(HotSpotResolvedObjectTypeImpl klass) {
-        return getAllMethods(klass, klass.getKlassPointer());
+        try {
+            return getAllMethods(klass, klass.getKlassPointer());
+        } catch (UnsatisfiedLinkError e) {
+            List<ResolvedJavaMethod> result = new ArrayList<>();
+            ResolvedJavaMethod classInitializer = getClassInitializer(klass);
+            if (classInitializer != null) {
+                result.add(classInitializer);
+            }
+            Class<?> javaClass = asJavaClass(klass);
+            for (Constructor<?> constructor : javaClass.getDeclaredConstructors()) {
+                result.add(asResolvedJavaMethod(constructor));
+            }
+            for (Method method : javaClass.getDeclaredMethods()) {
+                result.add(asResolvedJavaMethod(method));
+            }
+            return result.toArray(new ResolvedJavaMethod[0]);
+        }
     }
 
     native ResolvedJavaMethod[] getAllMethods(HotSpotResolvedObjectTypeImpl klass, long klassPointer);
@@ -1204,7 +1289,16 @@ final class CompilerToVM {
      * @see ResolvedJavaType#getDeclaredTypes()
      */
     HotSpotResolvedObjectTypeImpl[] getDeclaredTypes(HotSpotResolvedObjectTypeImpl klass) {
-        return getDeclaredTypes(klass, klass.getKlassPointer());
+        try {
+            return getDeclaredTypes(klass, klass.getKlassPointer());
+        } catch (UnsatisfiedLinkError e) {
+            Class<?>[] declaredClasses = asJavaClass(klass).getDeclaredClasses();
+            HotSpotResolvedObjectTypeImpl[] result = new HotSpotResolvedObjectTypeImpl[declaredClasses.length];
+            for (int i = 0; i < declaredClasses.length; i++) {
+                result[i] = (HotSpotResolvedObjectTypeImpl) runtime().fromClass(declaredClasses[i]);
+            }
+            return result;
+        }
     }
 
     native HotSpotResolvedObjectTypeImpl[] getDeclaredTypes(HotSpotResolvedObjectTypeImpl klass, long klassPointer);
@@ -1497,6 +1591,26 @@ final class CompilerToVM {
     /// @param category [#DECLARED_ANNOTATIONS], [#PARAMETER_ANNOTATIONS], [#TYPE_ANNOTATIONS] or [#ANNOTATION_MEMBER_VALUE]
     native byte[] getRawAnnotationBytes(char containerTag, Object container, long containerPointer, int fieldOrRecordComponentIndex, int category);
 
+    byte[] getRawAnnotationBytesCompat(char containerTag, Object container, long containerPointer, int fieldOrRecordComponentIndex, int category) {
+        try {
+            return getRawAnnotationBytes(containerTag, container, containerPointer, fieldOrRecordComponentIndex, category);
+        } catch (UnsatisfiedLinkError e) {
+            return ClassfileAnnotationData.getRawAnnotationBytes(containerTag, container, fieldOrRecordComponentIndex, category);
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private native byte[] getEncodedClassAnnotationData(HotSpotResolvedObjectTypeImpl type, long klassPointer,
+                    Object filterTypes, int filterLength, long filterKlassPointers);
+
+    @SuppressWarnings("unused")
+    private native byte[] getEncodedExecutableAnnotationData(HotSpotResolvedJavaMethodImpl method, long methodPointer,
+                    Object filterTypes, int filterLength, long filterKlassPointers);
+
+    @SuppressWarnings("unused")
+    private native byte[] getEncodedFieldAnnotationData(HotSpotResolvedObjectTypeImpl holder, long klassPointer, int fieldIndex,
+                    Object filterTypes, int filterLength, long filterKlassPointers);
+
     /**
      * @see HotSpotResolvedJavaMethod#getOopMapAt
      */
@@ -1524,4 +1638,16 @@ final class CompilerToVM {
      * Returns whether the current thread is a CompilerThread.
      */
     native boolean isCompilerThread();
+
+    boolean isCompilerThreadOrFalse() {
+        try {
+            return isCompilerThread();
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
+    private static Class<?> asJavaClass(HotSpotResolvedObjectTypeImpl klass) {
+        return runtime().reflection.asObject((HotSpotObjectConstantImpl) klass.getJavaMirror(), Class.class);
+    }
 }

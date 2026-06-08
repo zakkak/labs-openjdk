@@ -181,7 +181,7 @@ final class IndirectHotSpotObjectConstantImpl extends HotSpotObjectConstantImpl 
         int hash = hashCode;
         if (hash == 0) {
             if (make) {
-                hash = runtime().compilerToVm.makeIdentityHashCode(this, value);
+                hash = runtime().compilerToVm.makeIdentityHashCodeCompat(this, value);
             } else {
                 hash = runtime().compilerToVm.getIdentityHashCode(this);
             }

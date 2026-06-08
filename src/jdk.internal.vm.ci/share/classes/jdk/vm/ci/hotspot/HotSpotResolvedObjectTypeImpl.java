@@ -191,6 +191,9 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
 
     @Override
     public boolean isHidden() {
+        if (config().jvmAccIsHiddenClass == 0) {
+            return asJavaClass().isHidden();
+        }
         return (getMiscFlags() & config().jvmAccIsHiddenClass) != 0;
     }
 
@@ -200,6 +203,20 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
             return null;
         }
         HotSpotVMConfig config = config();
+        if (config.instanceKlassPermittedSubclassesOffset == 0) {
+            Class<?>[] subclasses = asJavaClass().getPermittedSubclasses();
+            if (subclasses == null || subclasses.length == 0) {
+                return null;
+            }
+            ArrayList<JavaType> permittedSubclasses = new ArrayList<>(subclasses.length);
+            for (Class<?> subclass : subclasses) {
+                ResolvedJavaType type = runtime().fromClass(subclass);
+                if (isDirectSubType(type)) {
+                    permittedSubclasses.add(type);
+                }
+            }
+            return Collections.unmodifiableList(permittedSubclasses);
+        }
         final long metaspacePermittedSubclasses = UNSAFE.getAddress(getKlassPointer() + config.instanceKlassPermittedSubclassesOffset);
         if (metaspacePermittedSubclasses == 0) {
             return null;
@@ -234,6 +251,9 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
             return false;
         }
         HotSpotVMConfig config = config();
+        if (config.instanceKlassPermittedSubclassesOffset == 0) {
+            return asJavaClass().isSealed();
+        }
         final long metaspacePermittedSubclasses = UNSAFE.getAddress(getKlassPointer() + config.instanceKlassPermittedSubclassesOffset);
         if (metaspacePermittedSubclasses == 0) {
             return false;
@@ -918,6 +938,9 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
         if (!isLeaf() || superclass == null || !superclass.equals(runtime().getJavaLangRecord())) {
             return false;
         }
+        if (config().instanceKlassRecordComponentsOffset == 0) {
+            return asJavaClass().isRecord();
+        }
         return UNSAFE.getAddress(getKlassPointer() + config().instanceKlassRecordComponentsOffset) != 0;
     }
 
@@ -1012,6 +1035,9 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
             return false;
         }
         HotSpotVMConfig config = config();
+        if (typeAnnotations && config.annotationsClassTypeAnnotationsOffset == 0) {
+            return false;
+        }
         final long metaspaceAnnotations = UNSAFE.getAddress(getKlassPointer() + config.instanceKlassAnnotationsOffset);
         if (metaspaceAnnotations != 0) {
             int annotationsOffset = typeAnnotations ? config.annotationsClassTypeAnnotationsOffset : config.annotationsClassAnnotationsOffset;
@@ -1019,6 +1045,10 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
             return classAnnotations != 0;
         }
         return false;
+    }
+
+    private Class<?> asJavaClass() {
+        return runtime().reflection.asObject((HotSpotObjectConstantImpl) mirror, Class.class);
     }
 
     private static final Annotation[] NO_ANNOTATIONS = {};
@@ -1211,16 +1241,16 @@ final class HotSpotResolvedObjectTypeImpl extends HotSpotResolvedJavaType implem
         if (!hasDirectAnnotations(false)) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('t', this, this.getKlassPointer(), 0, CompilerToVM.DECLARED_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('t', this, this.getKlassPointer(), 0, CompilerToVM.DECLARED_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getConstantPool(), this);
     }
 
     @Override
     public AnnotationsInfo getTypeAnnotationInfo() {
-        if (!hasDirectAnnotations(true)) {
+        if (!hasDirectAnnotations(true) && config().annotationsClassTypeAnnotationsOffset != 0) {
             return null;
         }
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('t', this, this.getKlassPointer(), 0, CompilerToVM.TYPE_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('t', this, this.getKlassPointer(), 0, CompilerToVM.TYPE_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getConstantPool(), this);
     }
 }

@@ -52,7 +52,7 @@ final class HotSpotJVMCICompilerConfig {
             this.reason = reason;
             this.runtime = runtime;
             if (runtime.getConfig().getFlag("EagerJVMCI", Boolean.class)) {
-                if (runtime.getCompilerToVM().isCompilerThread()) {
+                if (runtime.getCompilerToVM().isCompilerThreadOrFalse()) {
                     throw noCompilerError();
                 } else {
                     // This path will be taken when initializing JVMCI on a non-JIT thread.
