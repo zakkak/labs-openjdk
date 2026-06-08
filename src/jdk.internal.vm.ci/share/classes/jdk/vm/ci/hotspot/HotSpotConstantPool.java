@@ -646,13 +646,20 @@ public final class HotSpotConstantPool implements ConstantPool, MetaspaceHandleO
     @Override
     public List<BootstrapMethodInvocation> lookupBootstrapMethodInvocations(boolean invokeDynamic){
         if (invokeDynamic) {
-            int numIndys = compilerToVM().getNumIndyEntries(this);
-            if (numIndys == 0) {
-                return List.of();
+            try {
+                int numIndys = compilerToVM().getNumIndyEntries(this);
+                if (numIndys == 0) {
+                    return List.of();
+                }
+                return IntStream.range(0, numIndys)
+                                .mapToObj(i -> lookupBootstrapMethodInvocation(i, Bytecodes.INVOKEDYNAMIC))
+                                .toList();
+            } catch (UnsatisfiedLinkError e) {
+                return IntStream.range(1, length())
+                                .filter(cpi -> getTagAt(cpi).name.equals("InvokeDynamic"))
+                                .mapToObj(cpi -> lookupBootstrapMethodInvocation(cpi, -1))
+                                .toList();
             }
-            return IntStream.range(0, numIndys)
-                            .mapToObj(i -> lookupBootstrapMethodInvocation(i, Bytecodes.INVOKEDYNAMIC))
-                            .toList();
         } else {
             return IntStream.range(1, length())
                             .filter(this::isDynamicEntry)

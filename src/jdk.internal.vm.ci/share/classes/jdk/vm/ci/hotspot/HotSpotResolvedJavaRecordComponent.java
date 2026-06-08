@@ -58,6 +58,13 @@ final class HotSpotResolvedJavaRecordComponent extends AbstractAnnotated impleme
         this.type = runtime().lookupType(cp.lookupUtf8(typeIndex), declaringRecord, false);
     }
 
+    HotSpotResolvedJavaRecordComponent(HotSpotResolvedObjectTypeImpl declaringRecord, int index, String name, JavaType type) {
+        this.declaringRecord = declaringRecord;
+        this.index = index;
+        this.name = name;
+        this.type = type;
+    }
+
     @Override
     public HotSpotResolvedObjectTypeImpl getDeclaringRecord() {
         return declaringRecord;
@@ -93,13 +100,13 @@ final class HotSpotResolvedJavaRecordComponent extends AbstractAnnotated impleme
 
     @Override
     public AnnotationsInfo getRawDeclaredAnnotationInfo() {
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('r', declaringRecord, declaringRecord.getKlassPointer(), index, CompilerToVM.DECLARED_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('r', declaringRecord, declaringRecord.getKlassPointer(), index, CompilerToVM.DECLARED_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getDeclaringRecord().getConstantPool(), getDeclaringRecord());
     }
 
     @Override
     public AnnotationsInfo getTypeAnnotationInfo() {
-        byte[] bytes = compilerToVM().getRawAnnotationBytes('r', declaringRecord, declaringRecord.getKlassPointer(), index, CompilerToVM.TYPE_ANNOTATIONS);
+        byte[] bytes = compilerToVM().getRawAnnotationBytesCompat('r', declaringRecord, declaringRecord.getKlassPointer(), index, CompilerToVM.TYPE_ANNOTATIONS);
         return AnnotationsInfo.make(bytes, getDeclaringRecord().getConstantPool(), getDeclaringRecord());
     }
 }

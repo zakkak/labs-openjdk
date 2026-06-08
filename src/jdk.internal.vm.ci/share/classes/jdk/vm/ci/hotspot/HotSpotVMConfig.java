@@ -52,6 +52,14 @@ class HotSpotVMConfig extends HotSpotVMConfigAccess {
         JVMCIError.guarantee(HotSpotSpeculationEncoding.LENGTH_BITS == speculationLengthBits, "%d != %d", HotSpotSpeculationEncoding.LENGTH_BITS, speculationLengthBits);
     }
 
+    private int getAnnotationArrayArrayBaseOffset() {
+        int result = getFieldValue("CompilerToVM::Data::_annotation_array_array_base_offset", Integer.class, "int", 0);
+        if (result != 0) {
+            return result;
+        }
+        return getFieldValue("CompilerToVM::Data::_fields_annotations_base_offset", Integer.class, "int", 0);
+    }
+
     /**
      * Gets the host architecture name for the purpose of finding the corresponding
      * {@linkplain HotSpotJVMCIBackendFactory backend}.
@@ -95,8 +103,8 @@ class HotSpotVMConfig extends HotSpotVMConfigAccess {
     final int instanceKlassInitStateOffset = getFieldOffset("InstanceKlass::_init_state", Integer.class, "InstanceKlass::ClassState");
     final int instanceKlassConstantsOffset = getFieldOffset("InstanceKlass::_constants", Integer.class, "ConstantPool*");
     final int instanceKlassAnnotationsOffset = getFieldOffset("InstanceKlass::_annotations", Integer.class, "Annotations*");
-    final int instanceKlassPermittedSubclassesOffset = getFieldOffset("InstanceKlass::_permitted_subclasses", Integer.class, "Array<jushort>*");
-    final int instanceKlassRecordComponentsOffset = getFieldOffset("InstanceKlass::_record_components", Integer.class, "Array<RecordComponent*>*");
+    final int instanceKlassPermittedSubclassesOffset = getFieldOffset("InstanceKlass::_permitted_subclasses", Integer.class, "Array<jushort>*", 0);
+    final int instanceKlassRecordComponentsOffset = getFieldOffset("InstanceKlass::_record_components", Integer.class, "Array<RecordComponent*>*", 0);
     final int instanceKlassMiscFlagsOffset = getFieldOffset("InstanceKlass::_misc_flags._flags", Integer.class, "u2");
     final int klassMiscFlagsOffset = getFieldOffset("Klass::_misc_flags._flags", Integer.class, "u1");
     final int klassVtableStartOffset = getFieldValue("CompilerToVM::Data::Klass_vtable_start_offset", Integer.class, "int");
@@ -107,16 +115,16 @@ class HotSpotVMConfig extends HotSpotVMConfigAccess {
     final int instanceKlassStateBeingInitialized = getConstant("InstanceKlass::being_initialized", Integer.class);
 
     final int annotationsFieldAnnotationsOffset = getFieldOffset("Annotations::_fields_annotations", Integer.class, "Array<AnnotationArray*>*");
-    final int annotationsFieldTypeAnnotationsOffset = getFieldOffset("Annotations::_fields_type_annotations", Integer.class, "Array<AnnotationArray*>*");
+    final int annotationsFieldTypeAnnotationsOffset = getFieldOffset("Annotations::_fields_type_annotations", Integer.class, "Array<AnnotationArray*>*", 0);
     final int annotationsClassAnnotationsOffset = getFieldOffset("Annotations::_class_annotations", Integer.class, "AnnotationArray*");
-    final int annotationsClassTypeAnnotationsOffset = getFieldOffset("Annotations::_class_type_annotations", Integer.class, "AnnotationArray*");
-    final int annotationArrayArrayBaseOffset = getFieldValue("CompilerToVM::Data::_annotation_array_array_base_offset", Integer.class, "int");
+    final int annotationsClassTypeAnnotationsOffset = getFieldOffset("Annotations::_class_type_annotations", Integer.class, "AnnotationArray*", 0);
+    final int annotationArrayArrayBaseOffset = getAnnotationArrayArrayBaseOffset();
 
     final int arrayU1DataOffset = getFieldOffset("Array<u1>::_data", Integer.class);
-    final int arrayJUShortDataOffset = getFieldOffset("Array<jushort>::_data", Integer.class);
-    final int arrayJUShortLengthOffset = getFieldOffset("Array<jushort>::_length", Integer.class, "int");
+    final int arrayJUShortDataOffset = getFieldOffset("Array<jushort>::_data", Integer.class, getFieldOffset("Array<u2>::_data", Integer.class, 0, null), null);
+    final int arrayJUShortLengthOffset = getFieldOffset("Array<jushort>::_length", Integer.class, "int", getFieldOffset("Array<int>::_length", Integer.class, "int", 0));
 
-    final int jvmAccIsHiddenClass = getConstant("KlassFlags::_misc_is_hidden_class", Integer.class);
+    final int jvmAccIsHiddenClass = getConstant("KlassFlags::_misc_is_hidden_class", Integer.class, 0);
     final int jvmAccHasFinalizer = getConstant("KlassFlags::_misc_has_finalizer", Integer.class);
     final int jvmFieldFlagInternalShift = getConstant("FieldInfo::FieldFlags::_ff_injected", Integer.class);
     final int jvmFieldFlagStableShift = getConstant("FieldInfo::FieldFlags::_ff_stable", Integer.class);
@@ -136,8 +144,13 @@ class HotSpotVMConfig extends HotSpotVMConfigAccess {
     // This is only valid on AMD64.
     final int runtimeCallStackSize = getConstant("frame::arg_reg_save_area_bytes", Integer.class, Architecture.isX64() ? null : 0);
 
-    public final int markWordHashBits = getConstant("markWord::hash_bits", Integer.class);
+    final long markWordHashMask = getConstant("markWord::hash_mask", Long.class);
+    public final int markWordHashBits = getConstant("markWord::hash_bits", Integer.class, Long.bitCount(markWordHashMask));
     public final int markWordNoHash = getConstant("markWord::no_hash", Integer.class);
+    final int markWordHashShift = getConstant("markWord::hash_shift", Integer.class);
+    final long markWordHashMaskInPlace = getConstant("markWord::hash_mask_in_place", Long.class);
+    final long markWordLockMaskInPlace = getConstant("markWord::lock_mask_in_place", Long.class);
+    final long markWordUnlockedValue = getConstant("markWord::unlocked_value", Long.class);
 
     final int methodAccessFlagsOffset = getFieldOffset("Method::_access_flags", Integer.class, "AccessFlags");
     final int methodConstMethodOffset = getFieldOffset("Method::_constMethod", Integer.class, "ConstMethod*");
@@ -181,13 +194,13 @@ class HotSpotVMConfig extends HotSpotVMConfigAccess {
     final int constMethodFlagsCallerSensitive = getConstant("ConstMethodFlags::_misc_caller_sensitive", Integer.class);
     final int constMethodFlagsIntrinsicCandidate = getConstant("ConstMethodFlags::_misc_intrinsic_candidate", Integer.class);
     final int constMethodFlagsIsScoped = getConstant("ConstMethodFlags::_misc_is_scoped", Integer.class);
-    final int constMethodFlagsIsOverpass = getConstant("ConstMethodFlags::_misc_is_overpass", Integer.class);
+    final int constMethodFlagsIsOverpass = getConstant("ConstMethodFlags::_misc_is_overpass", Integer.class, 0);
     final int constMethodHasLineNumberTable = getConstant("ConstMethodFlags::_misc_has_linenumber_table", Integer.class);
     final int constMethodHasLocalVariableTable = getConstant("ConstMethodFlags::_misc_has_localvariable_table", Integer.class);
     final int constMethodHasMethodAnnotations = getConstant("ConstMethodFlags::_misc_has_method_annotations", Integer.class);
-    final int constMethodHasTypeAnnotations = getConstant("ConstMethodFlags::_misc_has_type_annotations", Integer.class);
+    final int constMethodHasTypeAnnotations = getConstant("ConstMethodFlags::_misc_has_type_annotations", Integer.class, 0);
     final int constMethodHasParameterAnnotations = getConstant("ConstMethodFlags::_misc_has_parameter_annotations", Integer.class);
-    final int constMethodHasDefaultAnnotations = getConstant("ConstMethodFlags::_misc_has_default_annotations", Integer.class);
+    final int constMethodHasDefaultAnnotations = getConstant("ConstMethodFlags::_misc_has_default_annotations", Integer.class, 0);
     final int constMethodHasExceptionTable = getConstant("ConstMethodFlags::_misc_has_exception_table", Integer.class);
 
     final int exceptionTableElementSize = getFieldValue("CompilerToVM::Data::sizeof_ExceptionTableElement", Integer.class, "int");

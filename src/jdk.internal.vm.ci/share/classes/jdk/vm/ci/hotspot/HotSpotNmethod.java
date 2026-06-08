@@ -154,7 +154,7 @@ public class HotSpotNmethod extends HotSpotInstalledCode {
      * @param invalidationReason invalidation reason code.
      */
     public void invalidate(boolean deoptimize, int invalidationReason) {
-        compilerToVM().invalidateHotSpotNmethod(this, deoptimize, invalidationReason);
+        compilerToVM().invalidateHotSpotNmethodCompat(this, deoptimize, invalidationReason);
     }
 
     @Override
@@ -235,7 +235,7 @@ public class HotSpotNmethod extends HotSpotInstalledCode {
      * @return a String describing the reason why this nmethod was invalidated.
      */
     public String getInvalidationReasonDescription() {
-        return compilerToVM().getInvalidationReasonDescription(this.getInvalidationReason());
+        return compilerToVM().getInvalidationReasonDescriptionCompat(this.getInvalidationReason());
     }
 
     private static int jvmciInvalidationReason() {

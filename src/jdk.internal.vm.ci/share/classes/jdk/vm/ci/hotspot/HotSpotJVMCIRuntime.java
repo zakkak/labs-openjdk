@@ -186,7 +186,7 @@ public final class HotSpotJVMCIRuntime implements JVMCIRuntime {
                         // once the singleton instance is available.
                         if (result.config.getFlag("EagerJVMCI", Boolean.class)) {
                             // EagerJVMCI only applies to JVMCI when used by the CompileBroker.
-                            if (result.getCompilerToVM().isCompilerThread()) {
+                            if (result.getCompilerToVM().isCompilerThreadOrFalse()) {
                                 result.getCompiler();
                             }
                         }

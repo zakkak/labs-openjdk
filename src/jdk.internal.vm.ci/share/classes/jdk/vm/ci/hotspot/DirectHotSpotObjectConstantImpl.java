@@ -79,6 +79,6 @@ final class DirectHotSpotObjectConstantImpl extends HotSpotObjectConstantImpl {
             // Cannot set identity hash code of an object in libgraal's heap
             return System.identityHashCode(object);
         }
-        return runtime().compilerToVm.makeIdentityHashCode(this, requestedValue);
+        return runtime().compilerToVm.makeIdentityHashCodeCompat(this, requestedValue);
     }
 }
