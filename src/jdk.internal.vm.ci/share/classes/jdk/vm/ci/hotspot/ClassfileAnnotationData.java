@@ -22,338 +22,266 @@
  */
 package jdk.vm.ci.hotspot;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Executable;
 
-/**
- * Reads annotation attributes directly from a loaded class' classfile resource. This is a fallback
- * for HotSpot builds that predate {@link CompilerToVM#getRawAnnotationBytes}.
- */
+import static jdk.vm.ci.hotspot.HotSpotJVMCIRuntime.runtime;
+
 final class ClassfileAnnotationData {
-    private static final int CONSTANT_Utf8 = 1;
-    private static final int CONSTANT_Integer = 3;
-    private static final int CONSTANT_Float = 4;
-    private static final int CONSTANT_Long = 5;
-    private static final int CONSTANT_Double = 6;
-    private static final int CONSTANT_Class = 7;
-    private static final int CONSTANT_String = 8;
-    private static final int CONSTANT_Fieldref = 9;
-    private static final int CONSTANT_Methodref = 10;
-    private static final int CONSTANT_InterfaceMethodref = 11;
-    private static final int CONSTANT_NameAndType = 12;
-    private static final int CONSTANT_MethodHandle = 15;
-    private static final int CONSTANT_MethodType = 16;
-    private static final int CONSTANT_Dynamic = 17;
-    private static final int CONSTANT_InvokeDynamic = 18;
-    private static final int CONSTANT_Module = 19;
-    private static final int CONSTANT_Package = 20;
-
-    private static final String RUNTIME_VISIBLE_ANNOTATIONS = "RuntimeVisibleAnnotations";
-    private static final String RUNTIME_VISIBLE_PARAMETER_ANNOTATIONS = "RuntimeVisibleParameterAnnotations";
-    private static final String RUNTIME_VISIBLE_TYPE_ANNOTATIONS = "RuntimeVisibleTypeAnnotations";
-    private static final String ANNOTATION_DEFAULT = "AnnotationDefault";
-    private static final String RECORD = "Record";
-    private static final byte[] NO_CLASSFILE = new byte[0];
-
-    private static final ClassValue<byte[]> CLASSFILE_BYTES = new ClassValue<>() {
-        @Override
-        protected byte[] computeValue(Class<?> type) {
-            try {
-                byte[] bytes = readClassfile0(type);
-                return bytes == null ? NO_CLASSFILE : bytes;
-            } catch (IOException e) {
-                return NO_CLASSFILE;
-            }
-        }
-    };
+    private static final int DECLARED_ANNOTATIONS = 0;
+    private static final int PARAMETER_ANNOTATIONS = 1;
+    private static final int TYPE_ANNOTATIONS = 2;
+    private static final int ANNOTATION_MEMBER_VALUE = 3;
 
     private ClassfileAnnotationData() {
     }
 
     static byte[] getRawAnnotationBytes(char containerTag, Object container, int fieldOrRecordComponentIndex, int category) {
         try {
-            HotSpotResolvedObjectTypeImpl holder = holder(containerTag, container);
-            byte[] classfile = readClassfile(asJavaClass(holder));
-            if (classfile == null) {
-                return null;
-            }
-            Parser parser = new Parser(classfile);
             return switch (containerTag) {
-                case 't' -> parser.getClassAttribute(attributeName(category));
-                case 'm' -> {
-                    HotSpotResolvedJavaMethodImpl method = (HotSpotResolvedJavaMethodImpl) container;
-                    yield parser.getMethodAttribute(method.getName(), method.getSignature().toMethodDescriptor(), attributeName(category));
-                }
-                case 'f' -> {
-                    HotSpotResolvedObjectTypeImpl fieldHolder = (HotSpotResolvedObjectTypeImpl) container;
-                    HotSpotResolvedObjectTypeImpl.FieldInfo field = fieldHolder.getFieldInfo(fieldOrRecordComponentIndex);
-                    yield parser.getFieldAttribute(field.getName(fieldHolder), field.getSignature(fieldHolder), attributeName(category));
-                }
-                case 'r' -> {
-                    HotSpotResolvedJavaRecordComponent component = (HotSpotResolvedJavaRecordComponent) holder.getRecordComponents()
-                                    .get(fieldOrRecordComponentIndex);
-                    yield parser.getRecordComponentAttribute(component.getName(), component.getType().getName(), attributeName(category));
-                }
+                case 't' -> classAttribute(asJavaClass((HotSpotResolvedObjectTypeImpl) container), attributeName(category));
+                case 'm' -> methodAttribute((HotSpotResolvedJavaMethodImpl) container, attributeName(category));
+                case 'f' -> fieldAttribute((HotSpotResolvedObjectTypeImpl) container, fieldOrRecordComponentIndex, attributeName(category));
+                case 'r' -> recordComponentAttribute((HotSpotResolvedObjectTypeImpl) container, fieldOrRecordComponentIndex, attributeName(category));
                 default -> null;
             };
-        } catch (IOException | RuntimeException e) {
+        } catch (Throwable t) {
             return null;
         }
-    }
-
-    private static HotSpotResolvedObjectTypeImpl holder(char containerTag, Object container) {
-        return switch (containerTag) {
-            case 't', 'f', 'r' -> (HotSpotResolvedObjectTypeImpl) container;
-            case 'm' -> ((HotSpotResolvedJavaMethodImpl) container).getDeclaringClass();
-            default -> throw new IllegalArgumentException("unknown annotation container tag: " + containerTag);
-        };
     }
 
     private static String attributeName(int category) {
         return switch (category) {
-            case CompilerToVM.DECLARED_ANNOTATIONS -> RUNTIME_VISIBLE_ANNOTATIONS;
-            case CompilerToVM.PARAMETER_ANNOTATIONS -> RUNTIME_VISIBLE_PARAMETER_ANNOTATIONS;
-            case CompilerToVM.TYPE_ANNOTATIONS -> RUNTIME_VISIBLE_TYPE_ANNOTATIONS;
-            case CompilerToVM.ANNOTATION_MEMBER_VALUE -> ANNOTATION_DEFAULT;
-            default -> throw new IllegalArgumentException("unknown annotation category: " + category);
+            case DECLARED_ANNOTATIONS -> "RuntimeVisibleAnnotations";
+            case PARAMETER_ANNOTATIONS -> "RuntimeVisibleParameterAnnotations";
+            case TYPE_ANNOTATIONS -> "RuntimeVisibleTypeAnnotations";
+            case ANNOTATION_MEMBER_VALUE -> "AnnotationDefault";
+            default -> null;
         };
     }
 
-    private static Class<?> asJavaClass(HotSpotResolvedObjectTypeImpl type) {
-        return HotSpotJVMCIRuntime.runtime().reflection.asObject((HotSpotObjectConstantImpl) type.getJavaMirror(), Class.class);
+    private static Class<?> asJavaClass(HotSpotResolvedObjectTypeImpl klass) {
+        return runtime().reflection.asObject((HotSpotObjectConstantImpl) klass.getJavaMirror(), Class.class);
     }
 
-    private static byte[] readClassfile(Class<?> javaClass) {
-        byte[] bytes = CLASSFILE_BYTES.get(javaClass);
-        return bytes == NO_CLASSFILE ? null : bytes;
-    }
-
-    private static byte[] readClassfile0(Class<?> javaClass) throws IOException {
-        if (javaClass.isPrimitive() || javaClass.isArray()) {
-            return null;
-        }
-        String resourceName = javaClass.getName().replace('.', '/') + ".class";
-        InputStream in = javaClass.getModule().getResourceAsStream(resourceName);
-        if (in == null) {
-            ClassLoader loader = javaClass.getClassLoader();
-            in = loader == null ? ClassLoader.getSystemResourceAsStream(resourceName) : loader.getResourceAsStream(resourceName);
-        }
-        if (in == null) {
-            in = javaClass.getResourceAsStream(javaClass.getSimpleName() + ".class");
-        }
-        if (in == null) {
-            return null;
-        }
-        try (InputStream classfile = in) {
-            return classfile.readAllBytes();
-        }
-    }
-
-    private static final class Parser {
-        private final Reader in;
-        private final String[] utf8;
-        private int fieldsStart;
-        private int methodsStart;
-        private int classAttributesStart;
-
-        Parser(byte[] bytes) throws IOException {
-            in = new Reader(bytes);
-            if (in.readU4() != 0xCAFEBABE) {
-                throw new IOException("not a classfile");
-            }
-            in.skip(4);
-            int cpCount = in.readU2();
-            utf8 = new String[cpCount];
-            for (int i = 1; i < cpCount; i++) {
-                int tag = in.readU1();
-                switch (tag) {
-                    case CONSTANT_Utf8 -> utf8[i] = in.readUtf8();
-                    case CONSTANT_Integer, CONSTANT_Float, CONSTANT_Fieldref, CONSTANT_Methodref, CONSTANT_InterfaceMethodref,
-                                    CONSTANT_NameAndType, CONSTANT_Dynamic, CONSTANT_InvokeDynamic -> in.skip(4);
-                    case CONSTANT_Long, CONSTANT_Double -> {
-                        in.skip(8);
-                        i++;
-                    }
-                    case CONSTANT_Class, CONSTANT_String, CONSTANT_MethodType, CONSTANT_Module, CONSTANT_Package -> in.skip(2);
-                    case CONSTANT_MethodHandle -> in.skip(3);
-                    default -> throw new IOException("unknown constant pool tag: " + tag);
-                }
-            }
-            in.skip(6);
-            skipU2Table();
-            fieldsStart = in.position();
-            skipMembers();
-            methodsStart = in.position();
-            skipMembers();
-            classAttributesStart = in.position();
-        }
-
-        byte[] getClassAttribute(String attributeName) throws IOException {
-            in.seek(classAttributesStart);
-            return findAttribute(attributeName);
-        }
-
-        byte[] getFieldAttribute(String name, String descriptor, String attributeName) throws IOException {
-            in.seek(fieldsStart);
-            return findMemberAttribute(name, descriptor, attributeName);
-        }
-
-        byte[] getMethodAttribute(String name, String descriptor, String attributeName) throws IOException {
-            in.seek(methodsStart);
-            return findMemberAttribute(name, descriptor, attributeName);
-        }
-
-        byte[] getRecordComponentAttribute(String name, String descriptor, String attributeName) throws IOException {
-            byte[] record = getClassAttribute(RECORD);
-            if (record == null) {
+    private static ClassFile classFile(Class<?> clazz) throws IOException {
+        String resourceName = clazz.getName();
+        int dot = resourceName.lastIndexOf('.');
+        resourceName = resourceName.substring(dot + 1) + ".class";
+        try (InputStream in = clazz.getResourceAsStream(resourceName)) {
+            if (in == null) {
                 return null;
             }
-            Reader recordReader = new Reader(record);
-            int components = recordReader.readU2();
-            for (int i = 0; i < components; i++) {
-                String componentName = utf8(recordReader.readU2());
-                String componentDescriptor = utf8(recordReader.readU2());
-                int attributes = recordReader.readU2();
-                for (int j = 0; j < attributes; j++) {
-                    String componentAttributeName = utf8(recordReader.readU2());
-                    int length = recordReader.readU4();
-                    byte[] info = recordReader.readBytes(length);
-                    if (name.equals(componentName) && descriptor.equals(componentDescriptor) && attributeName.equals(componentAttributeName)) {
-                        return info;
-                    }
-                }
-            }
-            return null;
-        }
-
-        private void skipMembers() throws IOException {
-            int count = in.readU2();
-            for (int i = 0; i < count; i++) {
-                in.skip(6);
-                skipAttributes();
-            }
-        }
-
-        private byte[] findMemberAttribute(String name, String descriptor, String attributeName) throws IOException {
-            int count = in.readU2();
-            for (int i = 0; i < count; i++) {
-                in.skip(2);
-                String memberName = utf8(in.readU2());
-                String memberDescriptor = utf8(in.readU2());
-                int attributes = in.readU2();
-                for (int j = 0; j < attributes; j++) {
-                    String memberAttributeName = utf8(in.readU2());
-                    int length = in.readU4();
-                    byte[] info = in.readBytes(length);
-                    if (name.equals(memberName) && descriptor.equals(memberDescriptor) && attributeName.equals(memberAttributeName)) {
-                        return info;
-                    }
-                }
-            }
-            return null;
-        }
-
-        private byte[] findAttribute(String attributeName) throws IOException {
-            int attributes = in.readU2();
-            for (int i = 0; i < attributes; i++) {
-                String name = utf8(in.readU2());
-                int length = in.readU4();
-                byte[] info = in.readBytes(length);
-                if (attributeName.equals(name)) {
-                    return info;
-                }
-            }
-            return null;
-        }
-
-        private void skipAttributes() throws IOException {
-            int attributes = in.readU2();
-            for (int i = 0; i < attributes; i++) {
-                in.skip(2);
-                in.skip(in.readU4());
-            }
-        }
-
-        private void skipU2Table() throws IOException {
-            in.skip(2 * in.readU2());
-        }
-
-        private String utf8(int index) throws IOException {
-            String value = utf8[index];
-            if (value == null) {
-                throw new IOException("constant pool entry is not a UTF8 string: " + index);
-            }
-            return value;
+            return new ClassFile(in.readAllBytes());
         }
     }
 
-    private static final class Reader {
-        private final byte[] data;
+    private static byte[] classAttribute(Class<?> clazz, String attrName) throws IOException {
+        if (attrName == null) {
+            return null;
+        }
+        ClassFile cf = classFile(clazz);
+        return cf == null ? null : cf.classAttribute(attrName);
+    }
+
+    private static byte[] methodAttribute(HotSpotResolvedJavaMethodImpl method, String attrName) throws IOException {
+        if (attrName == null) {
+            return null;
+        }
+        Class<?> holder = asJavaClass(method.getDeclaringClass());
+        ClassFile cf = classFile(holder);
+        if (cf == null) {
+            return null;
+        }
+        String name = method.getName();
+        String descriptor = method.getSignature().toMethodDescriptor();
+        return cf.methodAttribute(name, descriptor, attrName);
+    }
+
+    private static byte[] fieldAttribute(HotSpotResolvedObjectTypeImpl holder, int fieldIndex, String attrName) throws IOException {
+        if (attrName == null) {
+            return null;
+        }
+        ClassFile cf = classFile(asJavaClass(holder));
+        if (cf == null) {
+            return null;
+        }
+        HotSpotResolvedObjectTypeImpl.FieldInfo fi = holder.getFieldInfo(fieldIndex);
+        return cf.fieldAttribute(fi.getName(holder), fi.getSignature(holder), attrName);
+    }
+
+    private static byte[] recordComponentAttribute(HotSpotResolvedObjectTypeImpl holder, int componentIndex, String attrName) throws IOException {
+        if (attrName == null) {
+            return null;
+        }
+        ClassFile cf = classFile(asJavaClass(holder));
+        return cf == null ? null : cf.recordComponentAttribute(componentIndex, attrName);
+    }
+
+    private static final class ClassFile {
+        private final byte[] bytes;
+        private final String[] utf8;
         private int pos;
 
-        Reader(byte[] data) {
-            this.data = data;
-        }
-
-        int position() {
-            return pos;
-        }
-
-        void seek(int newPosition) throws IOException {
-            if (newPosition < 0 || newPosition > data.length) {
-                throw new IOException("classfile read out of bounds");
+        ClassFile(byte[] bytes) throws IOException {
+            this.bytes = bytes;
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
+            if (in.readInt() != 0xCAFEBABE) {
+                throw new IOException("bad magic");
             }
-            pos = newPosition;
-        }
-
-        int readU1() throws IOException {
-            require(1);
-            return data[pos++] & 0xFF;
-        }
-
-        int readU2() throws IOException {
-            require(2);
-            int result = ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
-            pos += 2;
-            return result;
-        }
-
-        int readU4() throws IOException {
-            require(4);
-            int result = ((data[pos] & 0xFF) << 24) |
-                            ((data[pos + 1] & 0xFF) << 16) |
-                            ((data[pos + 2] & 0xFF) << 8) |
-                            (data[pos + 3] & 0xFF);
-            pos += 4;
-            return result;
-        }
-
-        String readUtf8() throws IOException {
-            int length = readU2();
-            require(length);
-            String result = new String(data, pos, length, StandardCharsets.UTF_8);
-            pos += length;
-            return result;
-        }
-
-        byte[] readBytes(int length) throws IOException {
-            require(length);
-            byte[] result = new byte[length];
-            System.arraycopy(data, pos, result, 0, length);
-            pos += length;
-            return result;
-        }
-
-        void skip(int length) throws IOException {
-            require(length);
-            pos += length;
-        }
-
-        private void require(int length) throws IOException {
-            if (length < 0 || pos + length > data.length) {
-                throw new IOException("classfile read out of bounds");
+            in.readUnsignedShort(); // minor
+            in.readUnsignedShort(); // major
+            int cpCount = in.readUnsignedShort();
+            utf8 = new String[cpCount];
+            for (int i = 1; i < cpCount; i++) {
+                int tag = in.readUnsignedByte();
+                switch (tag) {
+                    case 1 -> utf8[i] = in.readUTF();
+                    case 3, 4 -> in.skipBytes(4);
+                    case 5, 6 -> { in.skipBytes(8); i++; }
+                    case 7, 8, 16, 19, 20 -> in.skipBytes(2);
+                    case 9, 10, 11, 12, 17, 18 -> in.skipBytes(4);
+                    case 15 -> in.skipBytes(3);
+                    default -> throw new IOException("bad cp tag " + tag);
+                }
             }
+            pos = bytes.length - in.available();
+        }
+
+        private int u1() { return bytes[pos++] & 0xFF; }
+        private int u2() { int v = ((bytes[pos] & 0xFF) << 8) | (bytes[pos + 1] & 0xFF); pos += 2; return v; }
+        private int u4() { int v = ((bytes[pos] & 0xFF) << 24) | ((bytes[pos + 1] & 0xFF) << 16) | ((bytes[pos + 2] & 0xFF) << 8) | (bytes[pos + 3] & 0xFF); pos += 4; return v; }
+        private void skip(int n) { pos += n; }
+        private String utf8(int index) { return index == 0 ? null : utf8[index]; }
+
+        byte[] classAttribute(String attrName) {
+            resetAfterConstantPool();
+            skip(6); // access_flags, this_class, super_class
+            skipInterfaces();
+            skipMembers(); // fields
+            skipMembers(); // methods
+            return findAttributeInCurrentAttributeTable(attrName);
+        }
+
+        byte[] fieldAttribute(String name, String descriptor, String attrName) {
+            resetAfterConstantPool();
+            skip(6);
+            skipInterfaces();
+            int fields = u2();
+            for (int i = 0; i < fields; i++) {
+                skip(2); // access
+                String n = utf8(u2());
+                String d = utf8(u2());
+                byte[] a = findAttributeInCurrentAttributeTable(attrName);
+                if (name.equals(n) && descriptor.equals(d)) {
+                    return a;
+                }
+            }
+            return null;
+        }
+
+        byte[] methodAttribute(String name, String descriptor, String attrName) {
+            resetAfterConstantPool();
+            skip(6);
+            skipInterfaces();
+            skipMembers();
+            int methods = u2();
+            for (int i = 0; i < methods; i++) {
+                skip(2);
+                String n = utf8(u2());
+                String d = utf8(u2());
+                byte[] a = findAttributeInCurrentAttributeTable(attrName);
+                if (name.equals(n) && descriptor.equals(d)) {
+                    return a;
+                }
+            }
+            return null;
+        }
+
+        byte[] recordComponentAttribute(int componentIndex, String attrName) {
+            resetAfterConstantPool();
+            skip(6);
+            skipInterfaces();
+            skipMembers();
+            skipMembers();
+            int attrs = u2();
+            for (int i = 0; i < attrs; i++) {
+                String name = utf8(u2());
+                int len = u4();
+                if ("Record".equals(name)) {
+                    int end = pos + len;
+                    int components = u2();
+                    for (int c = 0; c < components; c++) {
+                        skip(4); // name_index, descriptor_index
+                        byte[] a = findAttributeInCurrentAttributeTable(attrName);
+                        if (c == componentIndex) {
+                            pos = end;
+                            return a;
+                        }
+                    }
+                    pos = end;
+                } else {
+                    skip(len);
+                }
+            }
+            return null;
+        }
+
+        private void resetAfterConstantPool() {
+            // Re-parse just enough to position after the constant pool.
+            pos = 8;
+            int cpCount = u2();
+            for (int i = 1; i < cpCount; i++) {
+                int tag = u1();
+                switch (tag) {
+                    case 1 -> skip(u2());
+                    case 3, 4 -> skip(4);
+                    case 5, 6 -> { skip(8); i++; }
+                    case 7, 8, 16, 19, 20 -> skip(2);
+                    case 9, 10, 11, 12, 17, 18 -> skip(4);
+                    case 15 -> skip(3);
+                    default -> throw new RuntimeException("bad cp tag " + tag);
+                }
+            }
+        }
+
+        private void skipInterfaces() {
+            int n = u2();
+            skip(n * 2);
+        }
+
+        private void skipMembers() {
+            int n = u2();
+            for (int i = 0; i < n; i++) {
+                skip(6); // access/name/descriptor
+                skipAttributeTable();
+            }
+        }
+
+        private void skipAttributeTable() {
+            int attrs = u2();
+            for (int j = 0; j < attrs; j++) {
+                skip(2);
+                skip(u4());
+            }
+        }
+
+        private byte[] findAttributeInCurrentAttributeTable(String attrName) {
+            byte[] result = null;
+            int attrs = u2();
+            for (int j = 0; j < attrs; j++) {
+                String name = utf8(u2());
+                int len = u4();
+                if (attrName.equals(name)) {
+                    result = new byte[len];
+                    System.arraycopy(bytes, pos, result, 0, len);
+                }
+                skip(len);
+            }
+            return result;
         }
     }
 }

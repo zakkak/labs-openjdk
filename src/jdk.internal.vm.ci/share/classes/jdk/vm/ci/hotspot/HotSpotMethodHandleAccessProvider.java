@@ -128,9 +128,28 @@ public class HotSpotMethodHandleAccessProvider implements MethodHandleAccessProv
     public IntrinsicMethod lookupMethodHandleIntrinsic(ResolvedJavaMethod method) {
         int intrinsicId = ((HotSpotResolvedJavaMethodImpl) method).intrinsicId();
         if (intrinsicId != 0) {
-            return getMethodHandleIntrinsic(intrinsicId);
+            IntrinsicMethod intrinsic = getMethodHandleIntrinsic(intrinsicId);
+            if (intrinsic != null) {
+                return intrinsic;
+            }
         }
-        return null;
+        return lookupMethodHandleIntrinsicByName(method);
+    }
+
+    private static IntrinsicMethod lookupMethodHandleIntrinsicByName(ResolvedJavaMethod method) {
+        ResolvedJavaType declaringClass = method.getDeclaringClass();
+        if (!"Ljava/lang/invoke/MethodHandle;".equals(declaringClass.getName())) {
+            return null;
+        }
+        return switch (method.getName()) {
+            case "invokeBasic" -> IntrinsicMethod.INVOKE_BASIC;
+            case "linkToVirtual" -> IntrinsicMethod.LINK_TO_VIRTUAL;
+            case "linkToStatic" -> IntrinsicMethod.LINK_TO_STATIC;
+            case "linkToSpecial" -> IntrinsicMethod.LINK_TO_SPECIAL;
+            case "linkToInterface" -> IntrinsicMethod.LINK_TO_INTERFACE;
+            case "linkToNative" -> IntrinsicMethod.LINK_TO_NATIVE;
+            default -> null;
+        };
     }
 
     public static IntrinsicMethod getMethodHandleIntrinsic(int intrinsicId) {
